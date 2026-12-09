@@ -14,7 +14,7 @@ namespace SKSE::log
 		spdlog::default_logger()->flush_on(a_flush_level);
 	}
 
-	[[nodiscard]] inline std::optional<std::filesystem::path> get_safe_log_directory()
+	[[nodiscard]] inline std::optional<std::filesystem::path> get_safe_log_directory(bool a_isGog)
 	{
 		wchar_t* buffer{ nullptr };
 		const auto result = ::SHGetKnownFolderPath(FOLDERID_Documents, KNOWN_FOLDER_FLAG::KF_FLAG_DEFAULT, nullptr, std::addressof(buffer));
@@ -25,17 +25,14 @@ namespace SKSE::log
 
 		std::filesystem::path path = knownPath.get();
 		path /= "My Games";
-		std::error_code error;
-		const auto steam=std::filesystem::exists("steam_api64.dll",error);
-		if (error) return std::nullopt;
-		path /= steam ? "Skyrim Special Edition" : "Skyrim Special Edition GOG";
+		path /= a_isGog ? "Skyrim Special Edition GOG" : "Skyrim Special Edition";
 		path /= "SKSE"sv;
 		return path;
 	}
 
-	inline bool init(const std::string_view& a_log_name)
+	inline bool init(std::string_view a_log_name, bool a_isGog)
 	{
-		auto logDir = get_safe_log_directory();
+		auto logDir = get_safe_log_directory(a_isGog);
 		if (!logDir) {
 			return false;
 		}
@@ -89,14 +86,6 @@ namespace SKSE::log
 			break;
 		}
 	}
-}
-
-namespace GFxLogger
-{
-	struct info;
-	struct error;
-
-	bool RegisterStaticFunctions(RE::GFxMovieView* a_view);
 }
 
 namespace logger = SKSE::log;

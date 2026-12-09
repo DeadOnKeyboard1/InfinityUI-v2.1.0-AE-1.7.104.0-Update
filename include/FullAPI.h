@@ -7,9 +7,15 @@
 namespace IUI::API
 {
 	template <typename MessageT> requires valid_message<MessageT>
-	void DispatchMessage(const MessageT& a_message)
+	void DispatchMessage(MessageT a_message)
 	{
-		if (const auto messaging=SKSE::GetMessagingInterface()) messaging->Dispatch(MessageT::type, const_cast<MessageT*>(&a_message),
-												static_cast<std::uint32_t>(sizeof(MessageT)), nullptr);
+		try {
+			if (const auto messaging = SKSE::GetMessagingInterface())
+				messaging->Dispatch(MessageT::type, &a_message, static_cast<std::uint32_t>(sizeof(MessageT)), nullptr);
+		} catch (const std::exception& error) {
+			SKSE::log::error("InfinityUI listener failed for message {}: {}", static_cast<unsigned>(MessageT::type), error.what());
+		} catch (...) {
+			SKSE::log::error("InfinityUI listener failed for message {}", static_cast<unsigned>(MessageT::type));
+		}
 	}
 }

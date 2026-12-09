@@ -17,8 +17,6 @@ namespace IUI
 
 			a_movieView->CreateObject(this, a_className, sizeof...(Args) ? &gfxArgs[0] : nullptr, sizeof...(Args));
 
-			assert(GetMovieView() == a_movieView);
-			assert(IsObject());
 		}
 
 	public:
@@ -28,9 +26,7 @@ namespace IUI
 			RE::GFxValue object;
 			if (!a_movieView) return object;
 			const std::string path(a_pathToObject);
-			a_movieView->GetVariable(&object, path.c_str());
-
-			assert(object.IsObject());
+			if (!a_movieView->GetVariable(&object, path.c_str()) || !object.IsObject()) object.SetUndefined();
 
 			return object;
 		}
@@ -43,15 +39,16 @@ namespace IUI
 
 			a_movieView->CreateObject(this, nullptr, sizeof...(Args) ? &gfxArgs[0] : nullptr, sizeof...(Args));
 
-			assert(GetMovieView() == a_movieView);
-			assert(IsObject());
 		}
 
-		GFxObject(const RE::GFxValue& a_value)
-		{
-			*static_cast<RE::GFxValue*>(this) = a_value;
+		GFxObject(const RE::GFxValue& a_value) : RE::GFxValue(a_value) {}
+		GFxObject(RE::GFxValue&& a_value) noexcept : RE::GFxValue(std::move(a_value)) {}
 
-			assert(IsObject());
+		RE::GFxValue GetMember(const char* a_memberName) const
+		{
+			RE::GFxValue value;
+			RE::GFxValue::GetMember(a_memberName, &value);
+			return value;
 		}
 
 		RE::GFxMovieView* GetMovieView()
@@ -61,44 +58,51 @@ namespace IUI
 
 		RE::GFxValue GetMember(const std::string_view& a_memberName) const
 		{
-			RE::GFxValue value;
-			if (!IsObject() || !_objectInterface) return value;
 			const std::string name(a_memberName);
-			RE::GFxValue::GetMember(name.c_str(), &value);
-			return value;
+			return GetMember(name.c_str());
+		}
+
+		bool SetMember(const char* a_memberName, const RE::GFxValue& a_value)
+		{
+			return RE::GFxValue::SetMember(a_memberName, a_value);
 		}
 	 
 		bool SetMember(const std::string_view& a_memberName, const RE::GFxValue& a_value)
 		{
-			if (!IsObject() || !_objectInterface) return false;
 			const std::string name(a_memberName);
-			return RE::GFxValue::SetMember(name.c_str(), a_value);
+			return SetMember(name.c_str(), a_value);
+		}
+
+		template <typename... Args>
+		RE::GFxValue Invoke(const char* a_functionName, Args&&... args)
+		{
+			RE::GFxValue result;
+			Invoke(a_functionName, &result, std::forward<Args>(args)...);
+			return result;
 		}
 
 		template <typename... Args>
 		RE::GFxValue Invoke(const std::string_view& a_functionName, Args&&... args)
 		{
-			RE::GFxValue result;
-			Invoke(a_functionName, &result, args...);
-			return result;
+			const std::string name(a_functionName);
+			return Invoke(name.c_str(), std::forward<Args>(args)...);
+		}
+
+		template <typename... Args>
+		bool Invoke(const char* a_functionName, RE::GFxValue* a_result, Args&&... args)
+		{
+			if (!HasObjectData()) return false;
+			std::array<RE::GFxValue, sizeof...(Args)> gfxArgs{ std::forward<Args>(args)... };
+
+			return RE::GFxValue::Invoke(a_functionName, a_result,
+				sizeof...(Args) ? gfxArgs.data() : nullptr, sizeof...(Args));
 		}
 
 		template <typename... Args>
 		bool Invoke(const std::string_view& a_functionName, RE::GFxValue* a_result, Args&&... args)
 		{
-			if (!IsObject() || !_objectInterface) return false;
 			const std::string name(a_functionName);
-			std::array<RE::GFxValue, sizeof...(Args)> gfxArgs{ std::forward<Args>(args)... };
-
-			if (RE::GFxValue::Invoke(name.c_str(), a_result,
-									 sizeof...(Args) ? &gfxArgs[0] : nullptr, sizeof...(Args)))
-			{
-				return true;
-			}
-			else
-			{
-				return false;
-			}
+			return Invoke(name.c_str(), a_result, std::forward<Args>(args)...);
 		}
 	};
 }

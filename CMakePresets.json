@@ -1,0 +1,29 @@
+{
+  "version": 3,
+  "cmakeMinimumRequired": {
+    "major": 3,
+    "minor": 21
+  },
+  "configurePresets": [
+    {
+      "name": "release",
+      "displayName": "Release (Skyrim SE / AE / GOG)",
+      "generator": "Ninja",
+      "binaryDir": "${sourceDir}/build/release",
+      "toolchainFile": "$env{VCPKG_ROOT}/scripts/buildsystems/vcpkg.cmake",
+      "cacheVariables": {
+        "VCPKG_TARGET_TRIPLET": "x64-windows-static-md",
+        "INFINITY_COMMONLIB_SOURCE_DIR": "$env{INFINITY_COMMONLIB_SOURCE_DIR}",
+        "CMAKE_BUILD_TYPE": "Release",
+        "INFINITY_XBYAK_SOURCE_DIR": "$env{INFINITY_XBYAK_SOURCE_DIR}",
+        "INFINITY_BUILD_TESTS": true
+      }
+    }
+  ],
+  "buildPresets": [
+    {
+      "name": "release",
+      "configurePreset": "release"
+    }
+  ]
+}

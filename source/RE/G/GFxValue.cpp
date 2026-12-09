@@ -176,8 +176,6 @@ namespace RE
 
 	void GFxValue::DisplayInfo::Initialize(Flag a_varsSet, double a_x, double a_y, double a_rotation, double a_xScale, double a_yScale, double a_alpha, bool a_visible, double a_z, double a_xRotation, double a_yRotation, double a_zScale, double a_fov, const GMatrix3D* a_viewM, const GMatrix3D* a_perspM)
 	{
-		assert(a_viewM);
-		assert(a_perspM);
 		_flags = a_varsSet;
 		_x = a_x;
 		_y = a_y;
@@ -191,8 +189,10 @@ namespace RE
 		_yRotation = a_yRotation;
 		_zScale = a_zScale;
 		_fov = a_fov;
-		_viewMatrix3D = *a_viewM;
-		_perspMatrix3D = *a_perspM;
+		if (a_viewM) _viewMatrix3D = *a_viewM;
+		else ClearFlags(Flag::kViewMatrix3D);
+		if (a_perspM) _perspMatrix3D = *a_perspM;
+		else ClearFlags(Flag::kPerspMatrix3D);
 	}
 
 	void GFxValue::DisplayInfo::SetVisible(bool a_visible)
@@ -403,7 +403,7 @@ namespace RE
 	void GFxValue::ObjectInterface::VisitMembers(void* a_data, ObjVisitor* a_visitor, bool a_isDObj) const
 	{
 		using func_t = decltype(&GFxValue::ObjectInterface::VisitMembers);
-		REL::Relocation<func_t> func{ RELOCATION_ID(80279, 82302) };
+		static REL::Relocation<func_t> func{ RELOCATION_ID(80279, 82302) };
 		return func(this, a_data, a_visitor, a_isDObj);
 	}
 
@@ -442,7 +442,7 @@ namespace RE
 	void GFxValue::ObjectInterface::VisitElements(void* a_data, ArrVisitor* a_visitor, std::uint32_t a_idx, std::int32_t a_count) const
 	{
 		using func_t = decltype(&GFxValue::ObjectInterface::VisitElements);
-		REL::Relocation<func_t> func{ RELOCATION_ID(80278, 82301) };
+		static REL::Relocation<func_t> func{ RELOCATION_ID(80278, 82301) };
 		return func(this, a_data, a_visitor, a_idx, a_count);
 	}
 
@@ -484,7 +484,7 @@ namespace RE
 	bool GFxValue::ObjectInterface::CreateEmptyMovieClip(void* a_data, GFxValue* a_movieClip, const char* a_instanceName, std::int32_t a_depth)
 	{
 		using func_t = decltype(&GFxValue::ObjectInterface::CreateEmptyMovieClip);
-		REL::Relocation<func_t> func{ RELOCATION_ID(80201, 82224) };
+		static REL::Relocation<func_t> func{ RELOCATION_ID(80201, 82224) };
 		return func(this, a_data, a_movieClip, a_instanceName, a_depth);
 	}
 
@@ -505,19 +505,19 @@ namespace RE
 	bool GFxValue::ObjectInterface::GotoAndPlay(void* a_data, std::uint32_t a_frame, bool a_stop)
 	{
 		using func_t = bool (ObjectInterface::*)(void*, std::uint32_t, bool);
-		REL::Relocation<func_t> func{ RELOCATION_ID(80229, 82252) };
+		static REL::Relocation<func_t> func{ RELOCATION_ID(80229, 82252) };
 		return func(this, a_data, a_frame, a_stop);
 	}
 
 	bool GFxValue::ObjectInterface::IsSameContext(const ObjectInterface* a_rhs) const
 	{
-		return a_rhs && _movieRoot == a_rhs->_movieRoot;
+		return this == a_rhs || (_movieRoot && a_rhs && _movieRoot == a_rhs->_movieRoot);
 	}
 
 	void GFxValue::ObjectInterface::ToString(GString* a_pstr, const GFxValue& a_thisVal) const
 	{
 		using func_t = decltype(&GFxValue::ObjectInterface::ToString);
-		REL::Relocation<func_t> func{ RELOCATION_ID(80275, 82298) };
+		static REL::Relocation<func_t> func{ RELOCATION_ID(80275, 82298) };
 		return func(this, a_pstr, a_thisVal);
 	}
 
@@ -528,13 +528,22 @@ namespace RE
 		_value()
 	{}
 
-	GFxValue::GFxValue(ValueType a_type) :
-		_objectInterface(nullptr),
-		_type(a_type),
-		_pad0C(0)
+	GFxValue::GFxValue(ValueType a_type) : GFxValue()
 	{
-		assert(_type != ValueType::kObject && _type != ValueType::kArray && _type != ValueType::kDisplayObject);
-		_value.string = nullptr;
+		switch (a_type) {
+		case ValueType::kBoolean: SetBoolean(false); break;
+		case ValueType::kNumber: SetNumber(0.0); break;
+		case ValueType::kString: SetString(static_cast<const char*>(nullptr)); break;
+		case ValueType::kStringW: SetStringW(static_cast<const wchar_t*>(nullptr)); break;
+		case ValueType::kNull:
+		case ValueType::kConvertBoolean:
+		case ValueType::kConvertNumber:
+		case ValueType::kConvertString:
+		case ValueType::kConvertStringW:
+			_type = a_type;
+			break;
+		default: break;
+		}
 	}
 
 	GFxValue::GFxValue([[maybe_unused]] std::nullptr_t) :
@@ -612,18 +621,12 @@ namespace RE
 		}
 	}
 
-	GFxValue::GFxValue(GFxValue&& a_rhs) :
-		_objectInterface(std::move(a_rhs._objectInterface)),
-		_type(std::move(a_rhs._type)),
+	GFxValue::GFxValue(GFxValue&& a_rhs) noexcept :
+		_objectInterface(std::exchange(a_rhs._objectInterface, nullptr)),
+		_type(std::exchange(a_rhs._type, ValueType::kUndefined)),
 		_pad0C(0),
-		_value()
-	{
-		a_rhs._objectInterface = nullptr;
-		a_rhs._type = ValueType::kUndefined;
-
-		_value.obj = std::move(a_rhs._value.obj);
-		a_rhs._value.obj = nullptr;
-	}
+		_value(std::exchange(a_rhs._value, ValueUnion{}))
+	{}
 
 	GFxValue::~GFxValue()
 	{
@@ -686,58 +689,67 @@ namespace RE
 
 			if (a_rhs.IsManagedValue()) {
 				AcquireManagedValue(a_rhs);
+			} else {
+				_objectInterface = nullptr;
 			}
 		}
 		return *this;
 	}
 
-	GFxValue& GFxValue::operator=(GFxValue&& a_rhs)
+	GFxValue& GFxValue::operator=(GFxValue&& a_rhs) noexcept
 	{
 		if (this != std::addressof(a_rhs)) {
 			if (IsManagedValue()) {
 				ReleaseManagedValue();
 			}
-			_objectInterface = std::move(a_rhs._objectInterface);
-			a_rhs._objectInterface = nullptr;
-
-			_type = std::move(a_rhs._type);
-			a_rhs._type = ValueType::kUndefined;
-
-			_value.obj = std::move(a_rhs._value.obj);
-			a_rhs._value.obj = nullptr;
+			_objectInterface = std::exchange(a_rhs._objectInterface, nullptr);
+			_type = std::exchange(a_rhs._type, ValueType::kUndefined);
+			_value = std::exchange(a_rhs._value, ValueUnion{});
 		}
 		return *this;
 	}
 
 	bool GFxValue::operator==(const GFxValue& a_rhs) const
 	{
-		if (GetType() != a_rhs.GetType()) {
+		const auto type = GetType();
+		if (type != a_rhs.GetType()) return false;
+		switch (type) {
+		case ValueType::kUndefined:
+		case ValueType::kNull:
+		case ValueType::kConvertBoolean:
+		case ValueType::kConvertNumber:
+		case ValueType::kConvertString:
+		case ValueType::kConvertStringW:
+			return true;
+		case ValueType::kBoolean:
+			return _value.boolean == a_rhs._value.boolean;
+		case ValueType::kNumber:
+			return _value.number == a_rhs._value.number;
+		case ValueType::kString: {
+			const auto lhs = GetString();
+			const auto rhs = a_rhs.GetString();
+			return lhs == rhs || (lhs && rhs && std::strcmp(lhs, rhs) == 0);
+		}
+		case ValueType::kStringW: {
+			const auto lhs = GetStringW();
+			const auto rhs = a_rhs.GetStringW();
+			return lhs == rhs || (lhs && rhs && std::wcscmp(lhs, rhs) == 0);
+		}
+		case ValueType::kObject:
+		case ValueType::kArray:
+		case ValueType::kDisplayObject:
+			return _value.obj == a_rhs._value.obj &&
+				(_objectInterface == a_rhs._objectInterface ||
+					(_objectInterface && _objectInterface->IsSameContext(a_rhs._objectInterface)));
+		default:
 			return false;
-		} else {
-			switch (*(_type & ValueType::kValueMask)) {
-			case ValueType::kUndefined:
-			case ValueType::kNull:
-				return true;
-			case ValueType::kBoolean:
-				return _value.boolean == a_rhs._value.boolean;
-			case ValueType::kNumber:
-				return _value.number == a_rhs._value.number;
-			case ValueType::kString:
-				return GetString() == a_rhs.GetString() ||
-					(GetString() && a_rhs.GetString() && std::strcmp(GetString(), a_rhs.GetString()) == 0);
-			case ValueType::kStringW:
-				return GetStringW() == a_rhs.GetStringW() ||
-					(GetStringW() && a_rhs.GetStringW() && std::wcscoll(GetStringW(), a_rhs.GetStringW()) == 0);
-			default:
-				return _value.obj == a_rhs._value.obj;
-			}
 		}
 	}
 
 	GString GFxValue::ToString() const
 	{
 		using func_t = GString* (GFxValue::*)(GString*) const;
-		REL::Relocation<func_t> func{ REL::VariantID{ 80274, 82297, 0xF29AB0 } };
+		static REL::Relocation<func_t> func{ REL::VariantID{ 80274, 82297, 0xF29AB0 } };
 
 		GString retVal;
 		func(this, &retVal);
@@ -803,36 +815,52 @@ namespace RE
 
 	bool GFxValue::GetBool() const
 	{
-		assert(IsBool());
-		return _value.boolean;
+		return IsBool() && _value.boolean;
 	}
 
 	double GFxValue::GetNumber() const
 	{
-		assert(IsNumber());
-		return _value.number;
+		return IsNumber() ? _value.number : 0.0;
+	}
+
+	namespace
+	{
+		template <class Int>
+		Int RoundInteger(double value)
+		{
+			if (std::isnan(value)) return 0;
+			const auto rounded = std::round(value);
+			const auto minimum = (std::numeric_limits<Int>::min)();
+			if (rounded <= static_cast<double>(minimum)) return minimum;
+			if (rounded >= std::ldexp(1.0, std::numeric_limits<Int>::digits)) {
+				return (std::numeric_limits<Int>::max)();
+			}
+			return static_cast<Int>(rounded);
+		}
 	}
 
 	std::ptrdiff_t GFxValue::GetSInt() const
 	{
-		return static_cast<std::ptrdiff_t>(std::round(GetNumber()));
+		return RoundInteger<std::ptrdiff_t>(GetNumber());
 	}
 
 	std::size_t GFxValue::GetUInt() const
 	{
-		return static_cast<std::size_t>(std::round(GetNumber()));
+		return RoundInteger<std::size_t>(GetNumber());
 	}
 
 	const char* GFxValue::GetString() const
 	{
-		assert(IsString());
-		return IsManagedValue() ? *_value.managedString : _value.string;
+		if (!IsString()) return nullptr;
+		if (!IsManagedValue()) return _value.string;
+		return _value.managedString ? *_value.managedString : nullptr;
 	}
 
 	const wchar_t* GFxValue::GetStringW() const
 	{
-		assert(IsStringW());
-		return IsManagedValue() ? *_value.managedWideString : _value.wideString;
+		if (!IsStringW()) return nullptr;
+		if (!IsManagedValue()) return _value.wideString;
+		return _value.managedWideString ? *_value.managedWideString : nullptr;
 	}
 
 	void GFxValue::SetUndefined()
@@ -859,6 +887,7 @@ namespace RE
 
 	void GFxValue::SetString(const char* a_str)
 	{
+		if (IsManagedValue() && IsString() && a_str == GetString()) return;
 		ChangeType(ValueType::kString);
 		_value.string = a_str;
 	}
@@ -870,6 +899,7 @@ namespace RE
 
 	void GFxValue::SetStringW(const wchar_t* a_str)
 	{
+		if (IsManagedValue() && IsStringW() && a_str == GetStringW()) return;
 		ChangeType(ValueType::kStringW);
 		_value.wideString = a_str;
 	}
@@ -901,26 +931,24 @@ namespace RE
 
 	bool GFxValue::HasMember(const char* a_name) const
 	{
-		assert(IsObject());
-		return _objectInterface->HasMember(_value.obj, a_name, IsDisplayObject());
+		return a_name && HasObjectData() && _objectInterface->HasMember(_value.obj, a_name, IsDisplayObject());
 	}
 
 	bool GFxValue::GetMember(const char* a_name, GFxValue* a_val) const
 	{
-		assert(IsObject());
-		return _objectInterface->GetMember(_value.obj, a_name, a_val, IsDisplayObject());
+		return a_name && a_val && a_val != this && HasObjectData() &&
+			_objectInterface->GetMember(_value.obj, a_name, a_val, IsDisplayObject());
 	}
 
 	bool GFxValue::SetMember(const char* a_name, const GFxValue& a_val)
 	{
-		assert(IsObject());
-		return _objectInterface->SetMember(_value.obj, a_name, a_val, IsDisplayObject());
+		return a_name && HasObjectData() && _objectInterface->SetMember(_value.obj, a_name, a_val, IsDisplayObject());
 	}
 
 	bool GFxValue::Invoke(const char* a_name, GFxValue* a_result, const GFxValue* a_args, UPInt a_numArgs)
 	{
-		assert(IsObject());
-		return _objectInterface->Invoke(_value.obj, a_result, a_name, a_args, a_numArgs, IsDisplayObject());
+		return a_name && (!a_numArgs || a_args) && a_result != this && HasObjectData() &&
+			_objectInterface->Invoke(_value.obj, a_result, a_name, a_args, a_numArgs, IsDisplayObject());
 	}
 
 	bool GFxValue::Invoke(const char* a_name, GFxValue* a_result)
@@ -930,44 +958,39 @@ namespace RE
 
 	void GFxValue::VisitMembers(ObjectVisitor* a_visitor) const
 	{
-		assert(IsObject());
-		_objectInterface->VisitMembers(_value.obj, a_visitor, IsDisplayObject());
+		if (a_visitor && HasObjectData()) _objectInterface->VisitMembers(_value.obj, a_visitor, IsDisplayObject());
 	}
 
 	bool GFxValue::DeleteMember(const char* a_name)
 	{
-		assert(IsObject());
-		return _objectInterface->DeleteMember(_value.obj, a_name, IsDisplayObject());
+		return a_name && HasObjectData() && _objectInterface->DeleteMember(_value.obj, a_name, IsDisplayObject());
 	}
 
 	std::uint32_t GFxValue::GetArraySize() const
 	{
-		assert(IsArray());
-		return _objectInterface->GetArraySize(_value.obj);
+		return IsArray() && HasObjectData() ? _objectInterface->GetArraySize(_value.obj) : 0;
 	}
 
 	bool GFxValue::SetArraySize(std::uint32_t a_size)
 	{
-		assert(IsArray());
-		return _objectInterface->SetArraySize(_value.obj, a_size);
+		return IsArray() && HasObjectData() && _objectInterface->SetArraySize(_value.obj, a_size);
 	}
 
 	bool GFxValue::GetElement(std::uint32_t a_idx, GFxValue* a_val) const
 	{
-		assert(IsArray());
-		return _objectInterface->GetElement(_value.obj, a_idx, a_val);
+		return a_val && a_val != this && IsArray() && HasObjectData() &&
+			_objectInterface->GetElement(_value.obj, a_idx, a_val);
 	}
 
 	bool GFxValue::SetElement(std::uint32_t a_idx, const GFxValue& a_val)
 	{
-		assert(IsArray());
-		return _objectInterface->SetElement(_value.obj, a_idx, a_val);
+		return IsArray() && HasObjectData() && _objectInterface->SetElement(_value.obj, a_idx, a_val);
 	}
 
 	void GFxValue::VisitElements(ArrayVisitor* a_visitor, std::uint32_t a_idx, std::int32_t a_count) const
 	{
-		assert(IsArray());
-		return _objectInterface->VisitElements(_value.obj, a_visitor, a_idx, a_count);
+		if (a_visitor && (a_count == -1 || a_count > 0) && IsArray() && HasObjectData())
+			_objectInterface->VisitElements(_value.obj, a_visitor, a_idx, a_count);
 	}
 
 	void GFxValue::VisitElements(ArrayVisitor* a_visitor) const
@@ -977,14 +1000,13 @@ namespace RE
 
 	bool GFxValue::PushBack(const GFxValue& a_val)
 	{
-		assert(IsArray());
-		return _objectInterface->PushBack(_value.obj, a_val);
+		return IsArray() && HasObjectData() && _objectInterface->PushBack(_value.obj, a_val);
 	}
 
 	bool GFxValue::RemoveElements(std::uint32_t a_idx, std::int32_t a_count)
 	{
-		assert(IsArray());
-		return _objectInterface->RemoveElements(_value.obj, a_idx, a_count);
+		return a_count >= -1 && IsArray() && HasObjectData() &&
+			_objectInterface->RemoveElements(_value.obj, a_idx, a_count);
 	}
 
 	bool GFxValue::RemoveElement(std::uint32_t a_idx)
@@ -999,62 +1021,57 @@ namespace RE
 
 	bool GFxValue::GetDisplayInfo(DisplayInfo* a_info) const
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->GetDisplayInfo(_value.obj, a_info);
+		return a_info && IsDisplayObject() && HasObjectData() && _objectInterface->GetDisplayInfo(_value.obj, a_info);
 	}
 
 	bool GFxValue::SetDisplayInfo(const DisplayInfo& a_info)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->SetDisplayInfo(_value.obj, a_info);
+		return IsDisplayObject() && HasObjectData() && _objectInterface->SetDisplayInfo(_value.obj, a_info);
 	}
 
 	bool GFxValue::SetText(const char* a_text)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->SetText(_value.obj, a_text, false);
+		return a_text && IsDisplayObject() && HasObjectData() && _objectInterface->SetText(_value.obj, a_text, false);
 	}
 
 	bool GFxValue::SetTextHTML(const char* a_html)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->SetText(_value.obj, a_html, true);
+		return a_html && IsDisplayObject() && HasObjectData() && _objectInterface->SetText(_value.obj, a_html, true);
 	}
 
 	bool GFxValue::CreateEmptyMovieClip(GFxValue* a_movieClip, const char* a_instanceName, std::int32_t a_depth)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->CreateEmptyMovieClip(_value.obj, a_movieClip, a_instanceName, a_depth);
+		return a_movieClip && a_movieClip != this && a_instanceName && *a_instanceName &&
+			IsDisplayObject() && HasObjectData() &&
+			_objectInterface->CreateEmptyMovieClip(_value.obj, a_movieClip, a_instanceName, a_depth);
 	}
 
 	bool GFxValue::AttachMovie(GFxValue* a_movieClip, const char* a_symbolName, const char* a_instanceName, std::int32_t a_depth, const GFxValue* a_initObj)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->AttachMovie(_value.obj, a_movieClip, a_symbolName, a_instanceName, a_depth, a_initObj);
+		return a_movieClip && a_movieClip != this && a_movieClip != a_initObj &&
+			a_symbolName && *a_symbolName && a_instanceName && *a_instanceName &&
+			IsDisplayObject() && HasObjectData() &&
+			_objectInterface->AttachMovie(_value.obj, a_movieClip, a_symbolName, a_instanceName, a_depth, a_initObj);
 	}
 
 	bool GFxValue::GotoAndPlay(const char* a_frame)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->GotoAndPlay(_value.obj, a_frame, false);
+		return a_frame && IsDisplayObject() && HasObjectData() && _objectInterface->GotoAndPlay(_value.obj, a_frame, false);
 	}
 
 	bool GFxValue::GotoAndStop(const char* a_frame)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->GotoAndPlay(_value.obj, a_frame, true);
+		return a_frame && IsDisplayObject() && HasObjectData() && _objectInterface->GotoAndPlay(_value.obj, a_frame, true);
 	}
 
 	bool GFxValue::GotoAndPlay(std::uint32_t a_frame)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->GotoAndPlay(_value.obj, a_frame, false);
+		return IsDisplayObject() && HasObjectData() && _objectInterface->GotoAndPlay(_value.obj, a_frame, false);
 	}
 
 	bool GFxValue::GotoAndStop(std::uint32_t a_frame)
 	{
-		assert(IsDisplayObject());
-		return _objectInterface->GotoAndPlay(_value.obj, a_frame, true);
+		return IsDisplayObject() && HasObjectData() && _objectInterface->GotoAndPlay(_value.obj, a_frame, true);
 	}
 
 	bool GFxValue::IsManagedValue() const
@@ -1064,15 +1081,18 @@ namespace RE
 
 	void GFxValue::AcquireManagedValue(const GFxValue& a_rhs)
 	{
-		assert(a_rhs._value.obj && a_rhs._objectInterface);
+		if (!a_rhs._value.obj || !a_rhs._objectInterface) {
+			_type = ValueType::kUndefined;
+			_value = ValueUnion{};
+			return;
+		}
 		_objectInterface = a_rhs._objectInterface;
 		_objectInterface->ObjectAddRef(this, _value.obj);
 	}
 
 	void GFxValue::ReleaseManagedValue()
 	{
-		assert(_value.obj && _objectInterface);
-		_objectInterface->ObjectRelease(this, _value.obj);
+		if (_value.obj && _objectInterface) _objectInterface->ObjectRelease(this, _value.obj);
 		_objectInterface = nullptr;
 	}
 
@@ -1081,6 +1101,8 @@ namespace RE
 		if (IsManagedValue()) {
 			ReleaseManagedValue();
 		}
+		_objectInterface = nullptr;
 		_type = a_type;
+		_value = ValueUnion{};
 	}
 }

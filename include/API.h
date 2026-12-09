@@ -73,9 +73,11 @@ namespace IUI::API
 	template <typename MessageT>
 	requires valid_message<MessageT> inline const MessageT* TranslateAs(SKSE::MessagingInterface::Message* a_msg)
 	{
-		if (!a_msg || !a_msg->data || a_msg->dataLen<sizeof(Message)) return nullptr;
+		if (!a_msg || !a_msg->sender || std::string_view(a_msg->sender) != "InfinityUI" ||
+			!a_msg->data || a_msg->dataLen < sizeof(Message) ||
+			reinterpret_cast<std::uintptr_t>(a_msg->data) % alignof(MessageT) != 0) return nullptr;
 		if constexpr (std::is_same_v<Message, MessageT>) {
-			return static_cast<Message*>(a_msg->data);
+			return a_msg->type <= Message::kPostInitExtensions ? static_cast<Message*>(a_msg->data) : nullptr;
 		} else {
 			if (a_msg->type == MessageT::type && a_msg->dataLen == sizeof(MessageT)) {
 				return static_cast<MessageT*>(a_msg->data);
@@ -117,13 +119,13 @@ namespace IUI::API
 //		}
 //
 //
-//	2.	Define the listener function for payload interpreter messages. The received `SKSE::MessagingInterface::Message'
+//	2.	Define the listener function for InfinityUI messages. The received `SKSE::MessagingInterface::Message'
 //		will contain a `IUI::API::Message' in its "data" field. Depending on the SKSE message type, use `IUI::API::TranslateAs<>()'
 //		to get the content of the message.
 //
 //		void InfinityUIMessageListener(SKSE::MessagingInterface::Message* a_msg)
 //		{
-//			if (!a_msg || std::string_view(a_msg->sender) != "InfinityUI") {
+//			if (!a_msg || !a_msg->sender || std::string_view(a_msg->sender) != "InfinityUI") {
 //				return;
 //			}
 //

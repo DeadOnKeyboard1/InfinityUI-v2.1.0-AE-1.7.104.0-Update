@@ -1,8 +1,8 @@
 find_package(Git REQUIRED)
 execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${INFINITY_COMMONLIB_SOURCE_DIR}" rev-parse HEAD
     RESULT_VARIABLE _revision_result OUTPUT_VARIABLE _revision OUTPUT_STRIP_TRAILING_WHITESPACE ERROR_QUIET)
-if(NOT _revision_result EQUAL 0 OR NOT _revision STREQUAL "67b201b6fe45241ac5c1e4630ecf847523775b66")
-    message(FATAL_ERROR "Use the documented exact CommonLibSSE-NG v12.2.0 checkout")
+if(NOT _revision_result EQUAL 0 OR NOT _revision STREQUAL "645723cf22c207e648db86b7170429eada48bad6")
+    message(FATAL_ERROR "Use the documented exact CommonLibSSE-NG v19.0.0 checkout")
 endif()
 set(CMAKE_MSVC_RUNTIME_LIBRARY MultiThreadedDLL)
 set(ENABLE_SKYRIM_SE ON CACHE BOOL "" FORCE)
@@ -20,6 +20,11 @@ set(RAPIDCSV_INCLUDE_DIRS "${CMAKE_CURRENT_BINARY_DIR}/rapidcsv-include" CACHE P
 find_package(directxmath CONFIG REQUIRED)
 set(INFINITY_XBYAK_SOURCE_DIR "" CACHE PATH "Optional Xbyak source checkout")
 if(INFINITY_XBYAK_SOURCE_DIR)
+    execute_process(COMMAND "${GIT_EXECUTABLE}" -C "${INFINITY_XBYAK_SOURCE_DIR}" rev-parse HEAD
+        RESULT_VARIABLE _xbyak_result OUTPUT_VARIABLE _xbyak_revision OUTPUT_STRIP_TRAILING_WHITESPACE)
+    if(NOT _xbyak_result EQUAL 0 OR NOT _xbyak_revision STREQUAL "b9f2bc7e40913cc539b199936caf5487c158831b")
+        message(FATAL_ERROR "Use the documented Xbyak 7.42 checkout")
+    endif()
     add_subdirectory("${INFINITY_XBYAK_SOURCE_DIR}" "${CMAKE_CURRENT_BINARY_DIR}/xbyak")
 else()
     find_package(xbyak CONFIG REQUIRED)

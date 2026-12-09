@@ -1,5 +1,6 @@
 #include "GFxArray.h"
 #include "GFxDisplayObject.h"
+#include "API.h"
 #include <cstdlib>
 #include <iostream>
 #include <vector>
@@ -105,6 +106,48 @@ int main()
     reset = 17.0;
     reset.SetNull();
     Check(reset == RE::GFxValue(nullptr), "Null equality depends on stale payload bits");
+    RE::GFxValue convertLeft(42.0), convertRight(7.0);
+    convertLeft.SetConvertString();
+    convertRight.SetConvertString();
+    Check(convertLeft == convertRight && !(convertLeft == RE::GFxValue("text")),
+          "String conversion sentinels must compare without reading string payloads");
+    convertLeft.SetConvertStringW();
+    convertRight.SetConvertStringW();
+    Check(convertLeft == convertRight, "Wide conversion sentinel read a stale string payload");
+    Check(RE::GFxValue(std::numeric_limits<double>::quiet_NaN()).GetSInt() == 0 &&
+          RE::GFxValue((std::numeric_limits<double>::infinity)()).GetSInt() == (std::numeric_limits<std::ptrdiff_t>::max)() &&
+          RE::GFxValue(-(std::numeric_limits<double>::infinity)()).GetSInt() == (std::numeric_limits<std::ptrdiff_t>::min)(),
+          "Non-finite signed conversions are not bounded");
+    Check(RE::GFxValue(std::ldexp(1.0, std::numeric_limits<std::size_t>::digits)).GetUInt() ==
+          (std::numeric_limits<std::size_t>::max)() && RE::GFxValue(-2.0).GetUInt() == 0 &&
+          RE::GFxValue(2.5).GetUInt() == 3, "Unsigned scaleform conversion overflowed or changed valid rounding");
+    Check(!reset.HasMember("member") && !reset.GetMember("member",&reset) && reset.GetArraySize() == 0 &&
+          !reset.PushBack(1.0), "Primitive or aliasing access entered the native object interface");
+    using Type = RE::GFxValue::ValueType;
+    Check(RE::GFxValue(Type::kNumber).GetNumber() == 0.0 && !RE::GFxValue(Type::kBoolean).GetBool(),
+          "Zero-initialized primitive values have invalid payloads");
+    Check(RE::GFxValue(Type::kObject).IsUndefined() && RE::GFxValue(Type::kManagedBit).IsUndefined(),
+          "A native value was constructed without a native object");
+    Check(!reset.GetString() && !reset.GetStringW() && reset.GetNumber() == 0.0 && !reset.GetBool(),
+          "Primitive getter read an inactive payload");
+    RE::GFxValue::DisplayInfo info;
+    using Flag = RE::GFxValue::DisplayInfo::Flag;
+    const auto initialize = [&](Flag flag, const RE::GMatrix3D* view) {
+        info.Initialize(flag, 5.0, 0.0, 0.0, 0.0, 0.0, 0.0, true, 0.0, 0.0, 0.0, 0.0, 0.0, view, nullptr);
+    };
+    RE::GMatrix3D matrix{};
+    initialize(Flag::kViewMatrix3D, &matrix);
+    Check(info.GetViewMatrix3D() != nullptr, "Provided view matrix was discarded");
+    initialize(Flag::kViewMatrix3D, nullptr);
+    Check(!info.GetViewMatrix3D() && !info.GetPerspectiveMatrix3D(), "A missing view matrix was treated as available");
+    initialize(Flag::kX, nullptr);
+    Check(info.IsFlagSet(Flag::kX) && info.GetX() == 5.0, "Missing matrices disabled a valid 2D value");
+    initialize(Flag::kPerspMatrix3D, nullptr);
+    Check(!info.GetPerspectiveMatrix3D(), "A missing perspective matrix was treated as available");
+    Check(!reset.GetDisplayInfo(&info) && !reset.SetDisplayInfo(info) && !reset.SetText("text") &&
+        !reset.SetTextHTML("text"), "Display calls accepted a primitive receiver");
+    Check(!reset.CreateEmptyMovieClip(&reset, "clip") && !reset.AttachMovie(&reset, "asset", "clip") &&
+        !reset.GotoAndPlay(1u) && !reset.GotoAndStop("label"), "Timeline calls accepted a primitive receiver");
     Object replaced;
     {
         Value target(context, replaced);
@@ -126,8 +169,19 @@ int main()
           nullWide == RE::GFxValue(static_cast<const wchar_t*>(nullptr)), "Managed null strings compare incorrectly");
     Check(narrow == RE::GFxValue("same") && RE::GFxValue("same") == narrow, "Managed and borrowed narrow strings compare unequal");
     Check(wide == RE::GFxValue(L"same") && RE::GFxValue(L"same") == wide, "Managed and borrowed wide strings compare unequal");
+    const auto beforeRelease = releases;
+    narrow.SetString(narrow.GetString());
+    wide.SetStringW(wide.GetStringW());
+    Check(releases == beforeRelease && narrow == RE::GFxValue("same") && wide == RE::GFxValue(L"same"),
+          "Reassigning the same managed string released its storage");
     Check(!(narrow == RE::GFxValue("different")), "Different strings compare equal");
     Check(context.IsSameContext(&context) && !context.IsSameContext(nullptr), "Null context comparison failed");
+    RE::GFxValue::ObjectInterface otherContext(nullptr);
+    Object sharedPayload{2};
+    {
+        Value left(context, sharedPayload), right(otherContext, sharedPayload);
+        Check(!(left == right) && !context.IsSameContext(&otherContext), "Object identity leaked across detached movie contexts");
+    }
     Object detached;
     {
         Value owner(context, detached, RE::GFxValue::ValueType::kDisplayObject);
@@ -135,6 +189,10 @@ int main()
         const auto position = display.LocalToGlobal();
         Check(display.GetMovieView() == nullptr && position.x == 0 && position.y == 0,
               "Detached movie context did not return a safe position");
+        Check(!display.GetDisplayInfo(nullptr) && !display.SetText(nullptr) && !display.SetTextHTML(nullptr) &&
+            !display.RE::GFxValue::CreateEmptyMovieClip(&display, "clip") &&
+            !display.AttachMovie(&display, "asset", "clip") && !display.GotoAndPlay(static_cast<const char*>(nullptr)),
+            "Invalid display argument reached the native engine");
     }
     Check(detached.references == 0, "Detached display reference leaked");
     Array array;
@@ -151,7 +209,28 @@ int main()
         Check(wrapped.FindElement(4.0) == -1, "Missing element was found");
         const auto before = elementQueries;
         Check(wrapped.GetElement(99).IsUndefined() && elementQueries == before, "Out-of-range array access reached engine");
+        Check(!wrapped.RemoveElements(0, -2), "Invalid signed element count reached the native engine");
     }
     Check(array.references == 0, "Array reference was leaked");
+    namespace API = IUI::API;
+    API::FinishLoadInstancesMessage done{nullptr, nullptr, 3};
+    using Message = SKSE::MessagingInterface::Message;
+    Message payload{"InfinityUI", API::FinishLoadInstancesMessage::type, sizeof(done), &done};
+    Check(API::TranslateAs<API::FinishLoadInstancesMessage>(&payload) == &done &&
+        API::TranslateAs<API::Message>(&payload) == &done, "Valid API payload was rejected");
+    payload.sender = "DifferentPlugin";
+    Check(!API::TranslateAs<API::FinishLoadInstancesMessage>(&payload), "Foreign SKSE message was accepted");
+    payload.sender = nullptr;
+    Check(!API::TranslateAs<API::Message>(&payload), "Null sender was accepted");
+    payload.sender = "InfinityUI";
+    payload.type = 99;
+    Check(!API::TranslateAs<API::Message>(&payload), "Unknown InfinityUI message type was accepted");
+    payload.type = API::FinishLoadInstancesMessage::type;
+    --payload.dataLen;
+    Check(!API::TranslateAs<API::FinishLoadInstancesMessage>(&payload), "Truncated InfinityUI message was accepted");
+    ++payload.dataLen;
+    alignas(API::FinishLoadInstancesMessage) std::byte bytes[sizeof(done) + 1]{};
+    payload.data = bytes + 1;
+    Check(!API::TranslateAs<API::FinishLoadInstancesMessage>(&payload), "Misaligned InfinityUI message was accepted");
     std::cout << "InfinityUI value/reference/array tests passed: " << checks << " checks\n";
 }

@@ -283,7 +283,7 @@ namespace RE
 		GFxValue(const wchar_t* a_rhs);
 		GFxValue(std::wstring_view a_rhs);
 		GFxValue(const GFxValue& a_rhs);
-		GFxValue(GFxValue&& a_rhs);
+		GFxValue(GFxValue&& a_rhs) noexcept;
 
 		template <
 			class T,
@@ -304,7 +304,7 @@ namespace RE
 		GFxValue& operator=(const wchar_t* a_rhs);
 		GFxValue& operator=(std::wstring_view a_rhs);
 		GFxValue& operator=(const GFxValue& a_rhs);
-		GFxValue& operator=(GFxValue&& a_rhs);
+		GFxValue& operator=(GFxValue&& a_rhs) noexcept;
 
 		template <
 			class T,
@@ -330,6 +330,7 @@ namespace RE
 		[[nodiscard]] bool           IsObject() const;
 		[[nodiscard]] bool           IsArray() const;
 		[[nodiscard]] bool           IsDisplayObject() const;
+		[[nodiscard]] bool           HasObjectData() const { return IsObject() && _objectInterface && _value.obj; }
 		[[nodiscard]] bool           GetBool() const;
 		[[nodiscard]] double         GetNumber() const;
 		[[nodiscard]] std::ptrdiff_t GetSInt() const;

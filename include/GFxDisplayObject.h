@@ -15,16 +15,24 @@ namespace IUI
 
 		GFxDisplayObject(const RE::GFxValue& a_value)
 		: GFxObject{ a_value }
-		{
-			assert(a_value.IsDisplayObject());
-		}
+		{}
+		GFxDisplayObject(RE::GFxValue&& a_value) noexcept
+		: GFxObject{ std::move(a_value) }
+		{}
 
-		GFxDisplayObject CreateEmptyMovieClip(const std::string_view& a_name, std::int32_t a_depth)
+		GFxDisplayObject CreateEmptyMovieClip(const char* a_name, std::int32_t a_depth)
 		{
 			RE::GFxValue mc;
-			const std::string name(a_name);
-			RE::GFxValue::CreateEmptyMovieClip(&mc, name.c_str(), a_depth);
+			if (!RE::GFxValue::CreateEmptyMovieClip(&mc, a_name, a_depth) || !mc.IsDisplayObject()) {
+				mc = nullptr;
+			}
 			return mc;
+		}
+
+		GFxDisplayObject CreateEmptyMovieClip(std::string_view a_name, std::int32_t a_depth)
+		{
+			const std::string name(a_name);
+			return CreateEmptyMovieClip(name.c_str(), a_depth);
 		}
 
 		std::optional<std::int32_t> GetNextHighestDepth()
@@ -33,15 +41,32 @@ namespace IUI
 			return result.IsNumber() ? MovieClipDepth(result.GetNumber()) : std::nullopt;
 		}
 
+		std::optional<std::int32_t> GetDepth()
+		{
+			const auto result = Invoke("getDepth");
+			return result.IsNumber() ? MovieClipDepth(result.GetNumber(), true) : std::nullopt;
+		}
+
 		bool SwapDepths(std::int32_t a_depth)
 		{
 			return Invoke("swapDepths", static_cast<RE::GFxValue*>(nullptr), a_depth);
 		}
 
-		bool LoadMovie(const std::string_view& a_swfRelativePath)
+		bool SwapDepths(const GFxDisplayObject& a_clip)
+		{
+			return Invoke("swapDepths", static_cast<RE::GFxValue*>(nullptr), a_clip);
+		}
+
+		bool LoadMovie(const char* a_swfRelativePath)
+		{
+			return a_swfRelativePath &&
+				Invoke("loadMovie", static_cast<RE::GFxValue*>(nullptr), a_swfRelativePath);
+		}
+
+		bool LoadMovie(std::string_view a_swfRelativePath)
 		{
 			const std::string path(a_swfRelativePath);
-			return Invoke("loadMovie", static_cast<RE::GFxValue*>(nullptr), path.c_str());
+			return LoadMovie(path.c_str());
 		}
 
 		bool RemoveMovieClip()
@@ -49,18 +74,34 @@ namespace IUI
 			return Invoke("removeMovieClip", static_cast<RE::GFxValue*>(nullptr));
 		}
 
+		bool UnloadMovie()
+		{
+			return Invoke("unloadMovie", static_cast<RE::GFxValue*>(nullptr));
+		}
+
+		RE::GFxMovieDefImpl* GetMovieDefinition() const
+		{
+			const auto* character = GetAttachedCharacter();
+			return character ? character->GetResourceMovieDef() : nullptr;
+		}
+
+		bool IsAttached() const { return GetAttachedCharacter() != nullptr; }
+
 		std::pair<RE::GFxMovieDefImpl*, RE::GFxSpriteDef*> GetDefs() const
 		{
-			if (!IsDisplayObject() || !_objectInterface || !_value.obj) return {nullptr,nullptr};
-			auto sprite = static_cast<RE::GFxSprite*>(static_cast<RE::GFxCharacterHandle*>(_value.obj)->character);
-			if (!sprite) return {nullptr,nullptr};
-			auto movieDef = sprite->GetResourceMovieDef();
+			const auto* character = GetAttachedCharacter();
+			if (!character) return {nullptr,nullptr};
+			auto movieDef = character->GetResourceMovieDef();
+			if (auto* definition = character->GetCharacterDef();
+				definition && definition->GetResourceType() == RE::GFxResource::ResourceType::kSpriteDef) {
+				return {movieDef, static_cast<RE::GFxSpriteDef*>(definition)};
+			}
 			if (!movieDef || !movieDef->bindData || !movieDef->bindData->dataDef || !movieDef->bindData->dataDef->loadTaskData)
-				return {nullptr,nullptr};
+				return {movieDef,nullptr};
 
 			RE::GFxMovieDataDef::LoadTaskData::ResourceHash& movieResourceSources = movieDef->bindData->dataDef->loadTaskData->resources;
 
-			auto resourceSourceIt = movieResourceSources.Find(sprite->resourceID);
+			auto resourceSourceIt = movieResourceSources.Find(character->resourceID);
 
 			if (resourceSourceIt != movieResourceSources.end() && resourceSourceIt->second.type == RE::GFxResourceSource::kNormal)
 			{
@@ -74,7 +115,7 @@ namespace IUI
 				}
 			}
 
-			return { nullptr, nullptr };
+			return { movieDef, nullptr };
 		}
 
 		RE::GPointF LocalToGlobal()
@@ -87,8 +128,21 @@ namespace IUI
 			const auto x = pt.GetMember("x");
 			const auto y = pt.GetMember("y");
 			if (!x.IsNumber() || !y.IsNumber()) return {};
+			const double px = x.GetNumber();
+			const double py = y.GetNumber();
+			constexpr auto maximum = (std::numeric_limits<float>::max)();
+			if (!std::isfinite(px) || !std::isfinite(py) || std::abs(px) > maximum || std::abs(py) > maximum) return {};
 
-			return { static_cast<float>(x.GetNumber()), static_cast<float>(y.GetNumber()) };
+			return { static_cast<float>(px), static_cast<float>(py) };
+		}
+
+	private:
+		const RE::GFxCharacter* GetAttachedCharacter() const
+		{
+			if (!IsDisplayObject() || !HasObjectData()) return nullptr;
+			const auto* character = static_cast<const RE::GFxCharacterHandle*>(_value.obj)->character;
+			return character && !(character->flags & (RE::GFxCharacter::kUnloaded | RE::GFxCharacter::kUnloading)) ?
+				character : nullptr;
 		}
 	};
 }
